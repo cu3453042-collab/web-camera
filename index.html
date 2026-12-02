@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>網頁版相機控制器</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #38bdf8; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    header { padding: 10px 14px; background: var(--card); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; }
+    #status { font-size: 13px; color: var(--accent); }
+    .viewfinder { flex: 1; position: relative; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    video { width: 100%; height: 100%; object-fit: cover; }
+    video.mirror { transform: scaleX(-1); } /* 前鏡頭水平鏡像 */
+    #previewBox { position: absolute; bottom: 16px; left: 16px; width: 64px; height: 64px; border-radius: 10px; border: 2px solid #fff; overflow: hidden; display: none; background: #1e293b; }
+    #previewBox img { width: 100%; height: 100%; object-fit: cover; }
+    footer { padding: 16px; background: var(--card); border-top: 1px solid #334155; display: flex; justify-content: space-around; align-items: center; }
+    button { border: none; border-radius: 50%; cursor: pointer; font-weight: bold; }
+    #switchBtn, #torchBtn { width: 48px; height: 48px; background: #334155; color: var(--text); font-size: 13px; }
+    #shutterBtn { width: 72px; height: 72px; background: #fff; border: 5px solid var(--accent); transition: transform 0.1s; }
+    #shutterBtn:active { transform: scale(0.9); }
+  </style>
+</head>
+<body>
+
+<header>
+  <span id="status">相機啟動中...</span>
+  <select id="resSelect" style="background:#0f172a;color:#fff;border:1px solid #475569;padding:5px;border-radius:6px;">
+    <option value="1920">Full HD (1080p)</option>
+    <option value="3840">4K 最高畫質</option>
+    <option value="1280">HD (720p)</option>
+  </select>
+</header>
+
+<div class="viewfinder">
+  <video id="video" autoplay playsinline muted></video>
+  <a id="previewBox" download="photo.jpg"><img id="lastPhoto" alt="預覽"></a>
+</div>
+
+<footer>
+  <button id="switchBtn">翻轉</button>
+  <button id="shutterBtn" aria-label="拍照"></button>
+  <button id="torchBtn">閃光</button>
+</footer>
+
+<canvas id="canvas" style="display:none;"></canvas>
+
+<script>
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const statusText = document.getElementById('status');
+  const switchBtn = document.getElementById('switchBtn');
+  const shutterBtn = document.getElementById('shutterBtn');
+  const torchBtn = document.getElementById('torchBtn');
+  const resSelect = document.getElementById('resSelect');
+  const previewBox = document.getElementById('previewBox');
+  const lastPhoto = document.getElementById('lastPhoto');
+
+  let currentStream = null;
+  let facingMode = 'environment'; // 'environment' 後鏡頭 | 'user' 前鏡頭
+  let torchOn = false;
+
+  async function startCamera() {
+    if (currentStream) {
+      currentStream.getTracks().forEach(track => track.stop());
+    }
+    torchOn = false;
+    const idealWidth = Number(resSelect.value);
+
+    try {
+      currentStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: facingMode },
+          width: { ideal: idealWidth }
+        }
+      });
+
+      video.srcObject = currentStream;
+      video.classList.toggle('mirror', facingMode === 'user');
+
+      const track = currentStream.getVideoTracks()[0];
+      const settings = track.getSettings();
+      statusText.textContent = `${facingMode === 'environment' ? '後鏡頭' : '前鏡頭'} (${settings.width}×${settings.height})`;
+    } catch (err) {
+      statusText.textContent = '無法存取相機';
+      alert('相機啟動失敗（請確認網址為 HTTPS 並允許相機權限）：\n' + err.message);
+    }
+  }
+
+  // 拍照並觸發下載
+  shutterBtn.onclick = () => {
+    if (!currentStream) return;
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d');
+    if (facingMode === 'user') {
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+
+    canvas.toBlob(blob => {
+      const url = URL.createObjectURL(blob);
+      const filename = `IMG_${Date.now()}.jpg`;
+
+      // 更新左下角縮圖並自動觸發下載
+      lastPhoto.src = url;
+      previewBox.href = url;
+      previewBox.download = filename;
+      previewBox.style.display = 'block';
+      previewBox.click();
+
+      statusText.textContent = `已拍攝 (${width}×${height})`;
+    }, 'image/jpeg', 0.95);
+  };
+
+  // 切換前後鏡頭
+  switchBtn.onclick = () => {
+    facingMode = facingMode === 'environment' ? 'user' : 'environment';
+    startCamera();
+  };
+
+  // 切換補光燈（僅部分 Android 後鏡頭支援）
+  torchBtn.onclick = async () => {
+    if (!currentStream) return;
+    const track = currentStream.getVideoTracks()[0];
+    const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+    if (!capabilities.torch) {
+      return alert('目前鏡頭或瀏覽器不支援網頁控制閃光燈');
+    }
+    torchOn = !torchOn;
+    await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+    torchBtn.style.background = torchOn ? '#eab308' : '#334155';
+  };
+
+  resSelect.onchange = startCamera;
+  startCamera();
+</script>
+</body>
+</html>
