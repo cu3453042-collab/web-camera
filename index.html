@@ -3,21 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多階段定時自動拍照控制器</title>
+  <title>多階段定時自動拍照控制器（遠端看板版）</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #38bdf8; --danger: #ef4444; --success: #22c55e; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
     header { padding: 10px 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid #334155; }
     .controls { display: flex; gap: 6px; width: 100%; }
-    select, button.ctrl-btn { background: #0f172a; color: #fff; border: 1px solid #475569; padding: 7px 10px; border-radius: 8px; font-size: 13px; }
-    select { flex: 1; }
+    select, button.ctrl-btn { background: #0f172a; color: #fff; border: 1px solid #475569; padding: 7px 9px; border-radius: 8px; font-size: 12px; }
+    select { flex: 1; min-width: 0; }
     button.ctrl-btn { background: #0284c7; border-color: #38bdf8; font-weight: bold; white-space: nowrap; }
-    #statusBar { width: 100%; display: flex; justify-content: space-between; font-size: 13px; color: var(--accent); font-weight: 600; }
+    #statusBar { width: 100%; display: flex; justify-content: space-between; font-size: 12px; color: var(--accent); font-weight: 600; gap: 6px; }
     .viewfinder { flex: 1; position: relative; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     video { width: 100%; height: 100%; object-fit: cover; }
     video.mirror { transform: scaleX(-1); }
     #countdownOverlay { position: absolute; top: 14px; right: 14px; background: rgba(15, 23, 42, 0.85); border: 1px solid #475569; padding: 8px 12px; border-radius: 14px; font-size: 13px; font-weight: bold; color: #f8fafc; display: none; text-align: right; line-height: 1.4; }
+    #remoteBadge { position: absolute; top: 14px; left: 14px; background: rgba(15, 23, 42, 0.88); border: 1px solid #475569; padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: bold; color: #e2e8f0; line-height: 1.4; }
     #previewBox { position: absolute; bottom: 16px; left: 16px; width: 64px; height: 64px; border-radius: 10px; border: 2px solid #fff; overflow: hidden; display: none; background: #1e293b; }
     #previewBox img { width: 100%; height: 100%; object-fit: cover; }
     footer { padding: 14px 16px; background: var(--card); border-top: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -28,35 +30,37 @@
     #shutterBtn { width: 52px; height: 52px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); flex-shrink: 0; }
     #shutterBtn:active { transform: scale(0.9); }
 
-    /* 多階段時間設定彈窗 */
-    #scheduleModal { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.88); z-index: 50; display: none; flex-direction: column; padding: 14px; overflow-y: auto; }
+    /* 彈窗共用樣式 */
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.9); z-index: 50; display: none; flex-direction: column; padding: 14px; overflow-y: auto; }
     .modal-card { background: var(--card); border: 1px solid #475569; border-radius: 14px; padding: 14px; max-width: 540px; width: 100%; margin: auto; display: flex; flex-direction: column; gap: 10px; }
     .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 8px; }
     .modal-header h2 { margin: 0; font-size: 16px; color: #f8fafc; }
-    .stage-list { display: flex; flex-direction: column; gap: 8px; max-height: 50dvh; overflow-y: auto; }
+    .stage-list { display: flex; flex-direction: column; gap: 8px; max-height: 48dvh; overflow-y: auto; }
     .stage-item { background: #0f172a; border: 1px solid #334155; border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 7px; }
     .stage-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: #cbd5e1; }
     .stage-row input[type="number"] { width: 64px; background: #1e293b; color: #fff; border: 1px solid #475569; border-radius: 6px; padding: 5px 6px; font-size: 13px; text-align: center; }
-    .stage-row input[type="text"] { flex: 1; min-width: 120px; background: #1e293b; color: #fde047; border: 1px solid #475569; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+    .stage-row input[type="text"], .text-input { flex: 1; min-width: 120px; background: #1e293b; color: #fde047; border: 1px solid #475569; border-radius: 6px; padding: 8px 10px; font-size: 13px; width: 100%; }
     .stage-row select { flex: 0 0 auto; padding: 5px 6px; font-size: 12px; border-radius: 6px; }
     .btn-del { background: #7f1d1d; color: #fecaca; padding: 4px 8px; border-radius: 6px; font-size: 12px; margin-left: auto; }
     .btn-add { background: #1e293b; color: #38bdf8; border: 1px dashed #38bdf8; padding: 8px; border-radius: 8px; font-size: 13px; width: 100%; }
-    .timeline-preview { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #94a3b8; line-height: 1.5; max-height: 95px; overflow-y: auto; }
+    .timeline-preview { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #94a3b8; line-height: 1.5; max-height: 90px; overflow-y: auto; }
     .timeline-preview strong { color: #38bdf8; }
     .modal-actions { display: flex; gap: 8px; }
     .btn-reset { background: #334155; color: #e2e8f0; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
     .btn-save { flex: 1; background: var(--success); color: #052e16; padding: 10px; border-radius: 10px; font-size: 14px; }
+    #viewerImg { width: 100%; max-height: 58dvh; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid #334155; display: none; }
   </style>
 </head>
 <body>
 
 <header>
   <div class="controls">
-    <button type="button" id="openScheduleBtn" class="ctrl-btn">⏱️ 多階段排程設定</button>
+    <button type="button" id="openScheduleBtn" class="ctrl-btn">⏱️ 多階段排程</button>
+    <button type="button" id="openViewerBtn" class="ctrl-btn">👀 看樣品</button>
     <select id="resSelect">
-      <option value="1920">Full HD (1080p)</option>
-      <option value="3840">4K 最高畫質</option>
-      <option value="1280">HD (720p)</option>
+      <option value="1920">1080p</option>
+      <option value="3840">4K 畫質</option>
+      <option value="1280">720p</option>
     </select>
   </div>
   <div id="statusBar">
@@ -67,6 +71,7 @@
 
 <div class="viewfinder">
   <video id="video" autoplay playsinline muted></video>
+  <div id="remoteBadge">📡 監看碼: 連線中...</div>
   <div id="countdownOverlay">下次拍照: --:--</div>
   <a id="previewBox" download="photo.jpg"><img id="lastPhoto" alt="預覽"></a>
 </div>
@@ -78,23 +83,39 @@
   <button id="torchBtn" class="side-btn">閃光</button>
 </footer>
 
-<!-- 多階段排程設定彈窗 -->
-<div id="scheduleModal">
+<!-- 1. 多階段排程設定彈窗 -->
+<div id="scheduleModal" class="modal-backdrop">
   <div class="modal-card">
     <div class="modal-header">
       <h2>⏱️ 多階段拍照時間段與間隔設定</h2>
       <button type="button" id="closeModalBtn" style="background:transparent;color:#94a3b8;font-size:18px;">✕</button>
     </div>
-
     <div class="stage-list" id="stageList"></div>
     <button type="button" id="addStageBtn" class="btn-add">＋ 新增時間段</button>
-
     <div class="timeline-preview" id="timelinePreview"></div>
-
     <div class="modal-actions">
-      <button type="button" id="resetDefaultBtn" class="btn-reset">↺ 恢復預設三階段</button>
+      <button type="button" id="resetDefaultBtn" class="btn-reset">↺ 恢復預設</button>
       <button type="button" id="saveScheduleBtn" class="btn-save">套用並關閉</button>
     </div>
+  </div>
+</div>
+
+<!-- 2. 另一支手機遠端看樣品視窗 -->
+<div id="viewerModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h2>👀 遠端即時看樣品（監看端）</h2>
+      <button type="button" id="closeViewerBtn" style="background:transparent;color:#94a3b8;font-size:18px;">✕</button>
+    </div>
+    <div style="font-size:12px; color:#94a3b8;">
+      輸入實驗室拍照機左上角顯示的 <strong>4 碼監看碼</strong>，即可即時接收最新拍攝的樣品照片：
+    </div>
+    <div style="display:flex; gap:8px;">
+      <input type="tel" id="peerCodeInput" class="text-input" maxlength="4" placeholder="輸入 4 碼數字" style="text-align:center; font-size:18px; letter-spacing:4px;">
+      <button type="button" id="connectPeerBtn" class="btn-save" style="flex:0 0 90px;">連線</button>
+    </div>
+    <div id="viewerStatus" style="font-size:12px; color:#38bdf8;">尚未連線</div>
+    <img id="viewerImg" alt="遠端樣品最新畫面">
   </div>
 </div>
 
@@ -111,9 +132,11 @@
   const shutterBtn = document.getElementById('shutterBtn');
   const torchBtn = document.getElementById('torchBtn');
   const countdownOverlay = document.getElementById('countdownOverlay');
+  const remoteBadge = document.getElementById('remoteBadge');
   const previewBox = document.getElementById('previewBox');
   const lastPhoto = document.getElementById('lastPhoto');
 
+  // 排程 DOM
   const openScheduleBtn = document.getElementById('openScheduleBtn');
   const scheduleModal = document.getElementById('scheduleModal');
   const closeModalBtn = document.getElementById('closeModalBtn');
@@ -123,14 +146,19 @@
   const resetDefaultBtn = document.getElementById('resetDefaultBtn');
   const saveScheduleBtn = document.getElementById('saveScheduleBtn');
 
+  // 監看端 DOM
+  const openViewerBtn = document.getElementById('openViewerBtn');
+  const viewerModal = document.getElementById('viewerModal');
+  const closeViewerBtn = document.getElementById('closeViewerBtn');
+  const peerCodeInput = document.getElementById('peerCodeInput');
+  const connectPeerBtn = document.getElementById('connectPeerBtn');
+  const viewerStatus = document.getElementById('viewerStatus');
+  const viewerImg = document.getElementById('viewerImg');
+
   let currentStream = null;
   let facingMode = 'environment';
   let torchOn = false;
 
-  // 預設三階段設定：
-  // 1) 0–30 min: 每 5 min 拍一次
-  // 2) 30–120 min: 指定時間點 45, 60, 90, 120 min（亦可切換成固定間隔）
-  // 3) 120–1440 min: 指定時間點 240, 480, 960, 1440 min（亦可切換成固定間隔）
   const DEFAULT_STAGES = [
     { startMin: 0, endMin: 30, mode: 'interval', stepMin: 5, customList: '5, 10, 15, 20, 25, 30' },
     { startMin: 30, endMin: 120, mode: 'points', stepMin: 15, customList: '45, 60, 90, 120' },
@@ -141,7 +169,87 @@
   let stages = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || JSON.parse(JSON.stringify(DEFAULT_STAGES));
   let scheduleMinutes = [];
 
-  // 多階段排程控制變數
+  // --- PeerJS 純網頁點對點遠端看板 ---
+  const myRoomCode = String(Math.floor(1000 + Math.random() * 9000));
+  let hostPeer = null;
+  let viewerConnections = [];
+  let lastSnapshotPayload = null;
+
+  function updateRemoteBadge() {
+    const activeCount = viewerConnections.filter(c => c.open).length;
+    const viewerHint = activeCount > 0 ? ` (${activeCount}台觀看中)` : '';
+    remoteBadge.innerHTML = `📡 監看碼: <span style="color:#fde047;font-size:14px;">${myRoomCode}</span>${viewerHint}`;
+  }
+
+  function initHostPeer() {
+    if (typeof Peer === 'undefined') {
+      remoteBadge.textContent = '📡 監看模組離線';
+      return;
+    }
+    hostPeer = new Peer('lab-cam-' + myRoomCode);
+    hostPeer.on('open', updateRemoteBadge);
+    hostPeer.on('connection', conn => {
+      viewerConnections.push(conn);
+      conn.on('open', () => {
+        updateRemoteBadge();
+        if (lastSnapshotPayload) conn.send(lastSnapshotPayload);
+      });
+      conn.on('close', () => {
+        viewerConnections = viewerConnections.filter(c => c !== conn);
+        updateRemoteBadge();
+      });
+    });
+    hostPeer.on('error', () => {
+      remoteBadge.textContent = '📡 監看碼連線異常';
+    });
+  }
+
+  function broadcastToViewers(dataUrl, caption) {
+    lastSnapshotPayload = { image: dataUrl, caption, time: new Date().toLocaleTimeString() };
+    viewerConnections.forEach(conn => {
+      if (conn.open) conn.send(lastSnapshotPayload);
+    });
+  }
+
+  // 監看端連線邏輯
+  let clientPeer = null;
+  openViewerBtn.onclick = () => { viewerModal.style.display = 'flex'; };
+  closeViewerBtn.onclick = () => { viewerModal.style.display = 'none'; };
+
+  connectPeerBtn.onclick = () => {
+    const code = peerCodeInput.value.trim();
+    if (code.length !== 4) return alert('請輸入 4 碼監看碼');
+    if (clientPeer) clientPeer.destroy();
+
+    viewerStatus.style.color = '#38bdf8';
+    viewerStatus.textContent = `正在連線至實驗室相機 (${code})...`;
+    clientPeer = new Peer();
+    clientPeer.on('open', () => {
+      const conn = clientPeer.connect('lab-cam-' + code);
+      conn.on('open', () => {
+        viewerStatus.style.color = '#22c55e';
+        viewerStatus.textContent = '✅ 已連線！等待或接收最新樣品畫面中...';
+      });
+      conn.on('data', data => {
+        if (data && data.image) {
+          viewerImg.src = data.image;
+          viewerImg.style.display = 'block';
+          viewerStatus.style.color = '#6ee7b7';
+          viewerStatus.textContent = `📸 最新畫面：${data.caption}（${data.time}）`;
+        }
+      });
+      conn.on('close', () => {
+        viewerStatus.style.color = '#ef4444';
+        viewerStatus.textContent = '⚠️ 與拍照機連線已中斷';
+      });
+    });
+    clientPeer.on('error', () => {
+      viewerStatus.style.color = '#ef4444';
+      viewerStatus.textContent = '❌ 找不到該監看碼，請確認拍照機網頁保持開啟';
+    });
+  };
+
+  // --- 多階段排程設定 ---
   let isAutoRunning = false;
   let timerId = null;
   let startEpochMs = 0;
@@ -150,7 +258,7 @@
   let wakeLock = null;
 
   function buildTimelineMinutes(stageArr) {
-    const pointSet = new Set([0]); // 0 min 基準照必定拍攝
+    const pointSet = new Set([0]);
     for (const st of stageArr) {
       const s = Math.max(0, Number(st.startMin) || 0);
       const e = Math.max(s, Number(st.endMin) || 0);
@@ -249,18 +357,11 @@
     renderStageEditor();
     scheduleModal.style.display = 'flex';
   };
-
   closeModalBtn.onclick = () => { scheduleModal.style.display = 'none'; };
 
   addStageBtn.onclick = () => {
     const lastEnd = stages.length ? Number(stages[stages.length - 1].endMin) : 0;
-    stages.push({
-      startMin: lastEnd,
-      endMin: lastEnd + 60,
-      mode: 'interval',
-      stepMin: 15,
-      customList: ''
-    });
+    stages.push({ startMin: lastEnd, endMin: lastEnd + 60, mode: 'interval', stepMin: 15, customList: '' });
     renderStageEditor();
   };
 
@@ -276,6 +377,7 @@
     statusText.textContent = `已套用 ${stages.length} 階段排程（共 ${scheduleMinutes.length} 張）`;
   };
 
+  // --- 相機與拍照核心 ---
   async function startCamera() {
     if (currentStream) {
       currentStream.getTracks().forEach(track => track.stop());
@@ -287,10 +389,7 @@
     try {
       currentStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: idealWidth }
-        }
+        video: { facingMode: { ideal: facingMode }, width: { ideal: idealWidth } }
       });
 
       video.srcObject = currentStream;
@@ -301,7 +400,6 @@
       statusText.textContent = `${facingMode === 'environment' ? '後鏡頭' : '前鏡頭'} (${settings.width}×${settings.height})`;
     } catch (err) {
       statusText.textContent = '無法存取相機';
-      alert('相機啟動失敗（請確認網址為 HTTPS 並允許相機權限）：\n' + err.message);
     }
   }
 
@@ -325,11 +423,21 @@
     }
     ctx.drawImage(video, 0, 0, width, height);
 
+    const minTag = scheduledMin !== null ? `_${String(scheduledMin).padStart(4, '0')}min` : '';
+    const filename = `IMG${minTag}_${getTimestampName()}.jpg`;
+    const tagText = scheduledMin !== null ? `經過 ${formatMinLabel(scheduledMin)}` : `手動拍攝 (${getTimestampName().split('_')[1]})`;
+
+    // 1. 推播給純網頁遠端監看手機（縮圖傳輸以保秒開）
+    const thumbCanvas = document.createElement('canvas');
+    const scale = Math.min(1, 960 / width);
+    thumbCanvas.width = Math.round(width * scale);
+    thumbCanvas.height = Math.round(height * scale);
+    thumbCanvas.getContext('2d').drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+    broadcastToViewers(thumbCanvas.toDataURL('image/jpeg', 0.8), tagText);
+
+    // 2. 本機原圖自動下載
     canvas.toBlob(blob => {
       const url = URL.createObjectURL(blob);
-      const minTag = scheduledMin !== null ? `_${String(scheduledMin).padStart(4, '0')}min` : '';
-      const filename = `IMG${minTag}_${getTimestampName()}.jpg`;
-
       lastPhoto.src = url;
       previewBox.href = url;
       previewBox.download = filename;
@@ -338,17 +446,13 @@
 
       totalShots++;
       shotCountText.textContent = `已拍: ${totalShots} / ${scheduleMinutes.length} 張`;
-      const tagText = scheduledMin !== null ? `@${formatMinLabel(scheduledMin)}` : getTimestampName().split('_')[1];
       statusText.textContent = `${isAuto ? '自動' : '手動'}已存 (${tagText})`;
     }, 'image/jpeg', 0.95);
   }
 
   async function toggleAutoCapture() {
-    if (isAutoRunning) {
-      stopAutoCapture(false);
-    } else {
-      await startAutoCapture();
-    }
+    if (isAutoRunning) stopAutoCapture(false);
+    else await startAutoCapture();
   }
 
   function formatCountdown(ms) {
@@ -375,7 +479,6 @@
     }
 
     startEpochMs = Date.now();
-    // 索引 0 為 0 min 基準照，立即拍攝
     takePhoto(true, scheduleMinutes[0]);
     nextIndex = 1;
 
@@ -446,6 +549,7 @@
 
   resSelect.onchange = startCamera;
   updateTimelinePreview();
+  initHostPeer();
   startCamera();
 </script>
 </body>
