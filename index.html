@@ -3,19 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>定時自動拍照控制器</title>
+  <title>多階段定時自動拍照控制器</title>
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #38bdf8; --danger: #ef4444; --success: #22c55e; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-    header { padding: 10px 12px; background: var(--card); display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; }
+    header { padding: 10px 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid #334155; }
     .controls { display: flex; gap: 6px; width: 100%; }
-    select { flex: 1; background: #0f172a; color: #fff; border: 1px solid #475569; padding: 7px 8px; border-radius: 8px; font-size: 13px; }
+    select, button.ctrl-btn { background: #0f172a; color: #fff; border: 1px solid #475569; padding: 7px 10px; border-radius: 8px; font-size: 13px; }
+    select { flex: 1; }
+    button.ctrl-btn { background: #0284c7; border-color: #38bdf8; font-weight: bold; white-space: nowrap; }
     #statusBar { width: 100%; display: flex; justify-content: space-between; font-size: 13px; color: var(--accent); font-weight: 600; }
     .viewfinder { flex: 1; position: relative; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     video { width: 100%; height: 100%; object-fit: cover; }
     video.mirror { transform: scaleX(-1); }
-    #countdownOverlay { position: absolute; top: 14px; right: 14px; background: rgba(15, 23, 42, 0.78); border: 1px solid #475569; padding: 6px 12px; border-radius: 20px; font-size: 14px; font-weight: bold; color: #f8fafc; display: none; }
+    #countdownOverlay { position: absolute; top: 14px; right: 14px; background: rgba(15, 23, 42, 0.85); border: 1px solid #475569; padding: 8px 12px; border-radius: 14px; font-size: 13px; font-weight: bold; color: #f8fafc; display: none; text-align: right; line-height: 1.4; }
     #previewBox { position: absolute; bottom: 16px; left: 16px; width: 64px; height: 64px; border-radius: 10px; border: 2px solid #fff; overflow: hidden; display: none; background: #1e293b; }
     #previewBox img { width: 100%; height: 100%; object-fit: cover; }
     footer { padding: 14px 16px; background: var(--card); border-top: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -25,21 +27,32 @@
     #autoBtn.running { background: var(--danger); }
     #shutterBtn { width: 52px; height: 52px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); flex-shrink: 0; }
     #shutterBtn:active { transform: scale(0.9); }
+
+    /* 多階段時間設定彈窗 */
+    #scheduleModal { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.88); z-index: 50; display: none; flex-direction: column; padding: 14px; overflow-y: auto; }
+    .modal-card { background: var(--card); border: 1px solid #475569; border-radius: 14px; padding: 14px; max-width: 540px; width: 100%; margin: auto; display: flex; flex-direction: column; gap: 10px; }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 8px; }
+    .modal-header h2 { margin: 0; font-size: 16px; color: #f8fafc; }
+    .stage-list { display: flex; flex-direction: column; gap: 8px; max-height: 50dvh; overflow-y: auto; }
+    .stage-item { background: #0f172a; border: 1px solid #334155; border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+    .stage-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: #cbd5e1; }
+    .stage-row input[type="number"] { width: 64px; background: #1e293b; color: #fff; border: 1px solid #475569; border-radius: 6px; padding: 5px 6px; font-size: 13px; text-align: center; }
+    .stage-row input[type="text"] { flex: 1; min-width: 120px; background: #1e293b; color: #fde047; border: 1px solid #475569; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+    .stage-row select { flex: 0 0 auto; padding: 5px 6px; font-size: 12px; border-radius: 6px; }
+    .btn-del { background: #7f1d1d; color: #fecaca; padding: 4px 8px; border-radius: 6px; font-size: 12px; margin-left: auto; }
+    .btn-add { background: #1e293b; color: #38bdf8; border: 1px dashed #38bdf8; padding: 8px; border-radius: 8px; font-size: 13px; width: 100%; }
+    .timeline-preview { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #94a3b8; line-height: 1.5; max-height: 95px; overflow-y: auto; }
+    .timeline-preview strong { color: #38bdf8; }
+    .modal-actions { display: flex; gap: 8px; }
+    .btn-reset { background: #334155; color: #e2e8f0; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+    .btn-save { flex: 1; background: var(--success); color: #052e16; padding: 10px; border-radius: 10px; font-size: 14px; }
   </style>
 </head>
 <body>
 
 <header>
   <div class="controls">
-    <select id="intervalSelect">
-      <option value="10">間隔：10 分鐘</option>
-      <option value="20">間隔：20 分鐘</option>
-      <option value="30">間隔：30 分鐘</option>
-      <option value="40">間隔：40 分鐘</option>
-      <option value="50">間隔：50 分鐘</option>
-      <option value="60">間隔：60 分鐘</option>
-      <option value="0.1667">測試用：10 秒</option>
-    </select>
+    <button type="button" id="openScheduleBtn" class="ctrl-btn">⏱️ 多階段排程設定</button>
     <select id="resSelect">
       <option value="1920">Full HD (1080p)</option>
       <option value="3840">4K 最高畫質</option>
@@ -48,7 +61,7 @@
   </div>
   <div id="statusBar">
     <span id="status">相機啟動中...</span>
-    <span id="shotCount">已拍: 0 張</span>
+    <span id="shotCount">已拍: 0 / 0 張</span>
   </div>
 </header>
 
@@ -60,10 +73,30 @@
 
 <footer>
   <button id="switchBtn" class="side-btn">翻轉</button>
-  <button id="autoBtn">開始定時拍照</button>
+  <button id="autoBtn">開始多階段定時拍照</button>
   <button id="shutterBtn" title="手動拍一張" aria-label="手動拍照"></button>
   <button id="torchBtn" class="side-btn">閃光</button>
 </footer>
+
+<!-- 多階段排程設定彈窗 -->
+<div id="scheduleModal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h2>⏱️ 多階段拍照時間段與間隔設定</h2>
+      <button type="button" id="closeModalBtn" style="background:transparent;color:#94a3b8;font-size:18px;">✕</button>
+    </div>
+
+    <div class="stage-list" id="stageList"></div>
+    <button type="button" id="addStageBtn" class="btn-add">＋ 新增時間段</button>
+
+    <div class="timeline-preview" id="timelinePreview"></div>
+
+    <div class="modal-actions">
+      <button type="button" id="resetDefaultBtn" class="btn-reset">↺ 恢復預設三階段</button>
+      <button type="button" id="saveScheduleBtn" class="btn-save">套用並關閉</button>
+    </div>
+  </div>
+</div>
 
 <canvas id="canvas" style="display:none;"></canvas>
 
@@ -72,7 +105,6 @@
   const canvas = document.getElementById('canvas');
   const statusText = document.getElementById('status');
   const shotCountText = document.getElementById('shotCount');
-  const intervalSelect = document.getElementById('intervalSelect');
   const resSelect = document.getElementById('resSelect');
   const autoBtn = document.getElementById('autoBtn');
   const switchBtn = document.getElementById('switchBtn');
@@ -82,16 +114,167 @@
   const previewBox = document.getElementById('previewBox');
   const lastPhoto = document.getElementById('lastPhoto');
 
+  const openScheduleBtn = document.getElementById('openScheduleBtn');
+  const scheduleModal = document.getElementById('scheduleModal');
+  const closeModalBtn = document.getElementById('closeModalBtn');
+  const stageListDiv = document.getElementById('stageList');
+  const addStageBtn = document.getElementById('addStageBtn');
+  const timelinePreview = document.getElementById('timelinePreview');
+  const resetDefaultBtn = document.getElementById('resetDefaultBtn');
+  const saveScheduleBtn = document.getElementById('saveScheduleBtn');
+
   let currentStream = null;
   let facingMode = 'environment';
   let torchOn = false;
 
-  // 定時拍照控制變數
+  // 預設三階段設定：
+  // 1) 0–30 min: 每 5 min 拍一次
+  // 2) 30–120 min: 指定時間點 45, 60, 90, 120 min（亦可切換成固定間隔）
+  // 3) 120–1440 min: 指定時間點 240, 480, 960, 1440 min（亦可切換成固定間隔）
+  const DEFAULT_STAGES = [
+    { startMin: 0, endMin: 30, mode: 'interval', stepMin: 5, customList: '5, 10, 15, 20, 25, 30' },
+    { startMin: 30, endMin: 120, mode: 'points', stepMin: 15, customList: '45, 60, 90, 120' },
+    { startMin: 120, endMin: 1440, mode: 'points', stepMin: 240, customList: '240, 480, 960, 1440' }
+  ];
+
+  const STORAGE_KEY = 'multistage_timelapse_stages_v1';
+  let stages = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || JSON.parse(JSON.stringify(DEFAULT_STAGES));
+  let scheduleMinutes = [];
+
+  // 多階段排程控制變數
   let isAutoRunning = false;
   let timerId = null;
-  let nextShotTimestamp = 0;
+  let startEpochMs = 0;
+  let nextIndex = 0;
   let totalShots = 0;
   let wakeLock = null;
+
+  function buildTimelineMinutes(stageArr) {
+    const pointSet = new Set([0]); // 0 min 基準照必定拍攝
+    for (const st of stageArr) {
+      const s = Math.max(0, Number(st.startMin) || 0);
+      const e = Math.max(s, Number(st.endMin) || 0);
+      if (st.mode === 'points') {
+        const nums = String(st.customList || '')
+          .split(/[,，\s]+/)
+          .map(Number)
+          .filter(n => !isNaN(n) && n >= s && n <= e);
+        nums.forEach(n => pointSet.add(Number(n.toFixed(4))));
+      } else {
+        const step = Math.max(0.05, Number(st.stepMin) || 5);
+        for (let t = s; t <= e + 1e-6; t += step) {
+          pointSet.add(Number(t.toFixed(4)));
+        }
+      }
+    }
+    return Array.from(pointSet).sort((a, b) => a - b);
+  }
+
+  function formatMinLabel(min) {
+    if (min < 1) return `${Math.round(min * 60)}s`;
+    return Number.isInteger(min) ? `${min}m` : `${min.toFixed(1)}m`;
+  }
+
+  function updateTimelinePreview() {
+    scheduleMinutes = buildTimelineMinutes(stages);
+    const maxMin = scheduleMinutes[scheduleMinutes.length - 1] || 0;
+    const hrStr = (maxMin / 60).toFixed(1);
+    const previewStr = scheduleMinutes.map(formatMinLabel).join(' → ');
+    timelinePreview.innerHTML = `<strong>總計 ${scheduleMinutes.length} 張</strong>（總時長 ${maxMin} min / 約 ${hrStr} hr）：<br>${previewStr}`;
+    if (!isAutoRunning) {
+      shotCountText.textContent = `已拍: ${totalShots} / ${scheduleMinutes.length} 張`;
+    }
+  }
+
+  function renderStageEditor() {
+    stageListDiv.innerHTML = '';
+    stages.forEach((st, idx) => {
+      const div = document.createElement('div');
+      div.className = 'stage-item';
+      div.innerHTML = `
+        <div class="stage-row">
+          <strong>階段 ${idx + 1}：</strong>
+          <input type="number" step="any" min="0" value="${st.startMin}" data-idx="${idx}" data-field="startMin">
+          <span>～</span>
+          <input type="number" step="any" min="0" value="${st.endMin}" data-idx="${idx}" data-field="endMin">
+          <span>min</span>
+          <button type="button" class="btn-del" data-del="${idx}">刪除</button>
+        </div>
+        <div class="stage-row">
+          <select data-idx="${idx}" data-field="mode">
+            <option value="interval" ${st.mode === 'interval' ? 'selected' : ''}>固定間隔 (每 X 分)</option>
+            <option value="points" ${st.mode === 'points' ? 'selected' : ''}>指定時間點 (min)</option>
+          </select>
+          ${st.mode === 'interval'
+            ? `<span>每</span><input type="number" step="any" min="0.05" value="${st.stepMin}" data-idx="${idx}" data-field="stepMin"><span>min 拍一次</span>`
+            : `<input type="text" value="${st.customList}" placeholder="例: 45, 60, 90, 120" data-idx="${idx}" data-field="customList">`
+          }
+        </div>
+      `;
+      stageListDiv.appendChild(div);
+    });
+
+    stageListDiv.querySelectorAll('[data-field]').forEach(el => {
+      const eventName = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(eventName, e => {
+        const idx = Number(e.target.dataset.idx);
+        const field = e.target.dataset.field;
+        if (field === 'mode') {
+          stages[idx].mode = e.target.value;
+          renderStageEditor();
+        } else if (field === 'customList') {
+          stages[idx].customList = e.target.value;
+        } else {
+          stages[idx][field] = Number(e.target.value);
+        }
+        updateTimelinePreview();
+      });
+    });
+
+    stageListDiv.querySelectorAll('[data-del]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        if (stages.length <= 1) return alert('至少需保留一個時間段！');
+        const idx = Number(e.target.dataset.del);
+        stages.splice(idx, 1);
+        renderStageEditor();
+        updateTimelinePreview();
+      });
+    });
+
+    updateTimelinePreview();
+  }
+
+  openScheduleBtn.onclick = () => {
+    if (isAutoRunning) return alert('請先停止目前的定時拍照，再修改排程設定。');
+    renderStageEditor();
+    scheduleModal.style.display = 'flex';
+  };
+
+  closeModalBtn.onclick = () => { scheduleModal.style.display = 'none'; };
+
+  addStageBtn.onclick = () => {
+    const lastEnd = stages.length ? Number(stages[stages.length - 1].endMin) : 0;
+    stages.push({
+      startMin: lastEnd,
+      endMin: lastEnd + 60,
+      mode: 'interval',
+      stepMin: 15,
+      customList: ''
+    });
+    renderStageEditor();
+  };
+
+  resetDefaultBtn.onclick = () => {
+    stages = JSON.parse(JSON.stringify(DEFAULT_STAGES));
+    renderStageEditor();
+  };
+
+  saveScheduleBtn.onclick = () => {
+    updateTimelinePreview();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stages));
+    scheduleModal.style.display = 'none';
+    statusText.textContent = `已套用 ${stages.length} 階段排程（共 ${scheduleMinutes.length} 張）`;
+  };
 
   async function startCamera() {
     if (currentStream) {
@@ -122,14 +305,13 @@
     }
   }
 
-  // 格式化時間為 YYYYMMDD_HHMMSS 方便依時間排序照片
   function getTimestampName() {
     const d = new Date();
     const pad = n => String(n).padStart(2, '0');
     return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   }
 
-  function takePhoto(isAuto = false) {
+  function takePhoto(isAuto = false, scheduledMin = null) {
     if (!currentStream || video.videoWidth === 0) return;
     const width = video.videoWidth;
     const height = video.videoHeight;
@@ -145,7 +327,8 @@
 
     canvas.toBlob(blob => {
       const url = URL.createObjectURL(blob);
-      const filename = `IMG_${getTimestampName()}.jpg`;
+      const minTag = scheduledMin !== null ? `_${String(scheduledMin).padStart(4, '0')}min` : '';
+      const filename = `IMG${minTag}_${getTimestampName()}.jpg`;
 
       lastPhoto.src = url;
       previewBox.href = url;
@@ -154,61 +337,77 @@
       previewBox.click();
 
       totalShots++;
-      shotCountText.textContent = `已拍: ${totalShots} 張`;
-      statusText.textContent = `${isAuto ? '自動' : '手動'}已存 (${getTimestampName().split('_')[1]})`;
+      shotCountText.textContent = `已拍: ${totalShots} / ${scheduleMinutes.length} 張`;
+      const tagText = scheduledMin !== null ? `@${formatMinLabel(scheduledMin)}` : getTimestampName().split('_')[1];
+      statusText.textContent = `${isAuto ? '自動' : '手動'}已存 (${tagText})`;
     }, 'image/jpeg', 0.95);
   }
 
-  // 啟動或停止定時拍照
   async function toggleAutoCapture() {
     if (isAutoRunning) {
-      stopAutoCapture();
+      stopAutoCapture(false);
     } else {
       await startAutoCapture();
     }
   }
 
+  function formatCountdown(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+    const secs = String(totalSec % 60).padStart(2, '0');
+    return hrs > 0 ? `${hrs}:${mins}:${secs}` : `${mins}:${secs}`;
+  }
+
   async function startAutoCapture() {
-    const intervalMinutes = Number(intervalSelect.value);
-    const intervalMs = intervalMinutes * 60 * 1000;
+    scheduleMinutes = buildTimelineMinutes(stages);
+    if (!scheduleMinutes.length) return alert('排程時間點為空，請先檢查設定！');
 
     isAutoRunning = true;
-    intervalSelect.disabled = true;
-    autoBtn.textContent = '停止定時拍照';
+    totalShots = 0;
+    openScheduleBtn.disabled = true;
+    autoBtn.textContent = '停止多階段定時拍照';
     autoBtn.classList.add('running');
     countdownOverlay.style.display = 'block';
 
-    // 請求螢幕保持常亮，防止手機休眠中斷排程
     if ('wakeLock' in navigator) {
-      try {
-        wakeLock = await navigator.wakeLock.request('screen');
-      } catch (e) {}
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
     }
 
-    // 啟動當下先拍第 1 張基準照
-    takePhoto(true);
-    nextShotTimestamp = Date.now() + intervalMs;
+    startEpochMs = Date.now();
+    // 索引 0 為 0 min 基準照，立即拍攝
+    takePhoto(true, scheduleMinutes[0]);
+    nextIndex = 1;
+
+    if (nextIndex >= scheduleMinutes.length) {
+      stopAutoCapture(true);
+      return;
+    }
 
     timerId = setInterval(() => {
-      const remainingMs = nextShotTimestamp - Date.now();
+      const targetMin = scheduleMinutes[nextIndex];
+      const targetMs = startEpochMs + targetMin * 60 * 1000;
+      const remainingMs = targetMs - Date.now();
+
       if (remainingMs <= 0) {
-        takePhoto(true);
-        nextShotTimestamp = Date.now() + intervalMs;
+        takePhoto(true, targetMin);
+        nextIndex++;
+        if (nextIndex >= scheduleMinutes.length) {
+          stopAutoCapture(true);
+        }
       } else {
-        const totalSec = Math.ceil(remainingMs / 1000);
-        const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
-        const secs = String(totalSec % 60).padStart(2, '0');
-        countdownOverlay.textContent = `下次拍照: ${mins}:${secs}`;
+        const elapsedMin = ((Date.now() - startEpochMs) / 60000).toFixed(1);
+        countdownOverlay.innerHTML = `已過: ${elapsedMin} min<br>下張 (${formatMinLabel(targetMin)}): ${formatCountdown(remainingMs)}`;
       }
-    }, 500);
+    }, 300);
   }
 
-  function stopAutoCapture() {
+  function stopAutoCapture(completed = false) {
     isAutoRunning = false;
     clearInterval(timerId);
     timerId = null;
-    intervalSelect.disabled = false;
-    autoBtn.textContent = '開始定時拍照';
+    openScheduleBtn.disabled = false;
+    autoBtn.textContent = '開始多階段定時拍照';
     autoBtn.classList.remove('running');
     countdownOverlay.style.display = 'none';
 
@@ -216,10 +415,9 @@
       wakeLock.release();
       wakeLock = null;
     }
-    statusText.textContent = '定時拍照已停止';
+    statusText.textContent = completed ? '🎉 全部多階段排程拍攝完成！' : '定時拍照已停止';
   }
 
-  // 頁面切回前景時自動重新鎖定防休眠
   document.addEventListener('visibilitychange', async () => {
     if (isAutoRunning && document.visibilityState === 'visible' && 'wakeLock' in navigator) {
       try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -227,7 +425,7 @@
   });
 
   autoBtn.onclick = toggleAutoCapture;
-  shutterBtn.onclick = () => takePhoto(false);
+  shutterBtn.onclick = () => takePhoto(false, null);
 
   switchBtn.onclick = () => {
     facingMode = facingMode === 'environment' ? 'user' : 'environment';
@@ -247,6 +445,7 @@
   };
 
   resSelect.onchange = startCamera;
+  updateTimelinePreview();
   startCamera();
 </script>
 </body>
