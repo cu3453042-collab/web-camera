@@ -3,24 +3,30 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多階段定時自動拍照控制器（遠端看板版）</title>
+  <title>多階段定時自動拍照控制器（手機/iPad 雙模式版）</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #38bdf8; --danger: #ef4444; --success: #22c55e; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
     header { padding: 10px 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid #334155; }
-    .controls { display: flex; gap: 6px; width: 100%; }
-    select, button.ctrl-btn { background: #0f172a; color: #fff; border: 1px solid #475569; padding: 7px 9px; border-radius: 8px; font-size: 12px; }
-    select { flex: 1; min-width: 0; }
+    .controls { display: flex; gap: 5px; width: 100%; align-items: center; flex-wrap: wrap; }
+    select, button.ctrl-btn { background: #0f172a; color: #fff; border: 1px solid #475569; padding: 7px 8px; border-radius: 8px; font-size: 12px; }
+    select { min-width: 68px; }
     button.ctrl-btn { background: #0284c7; border-color: #38bdf8; font-weight: bold; white-space: nowrap; }
+    button.ctrl-btn.mode-auto { background: #0369a1; border-color: #38bdf8; }
+    button.ctrl-btn.mode-zip { background: #7c3aed; border-color: #a78bfa; }
+    button.ctrl-btn.zip-btn { background: #059669; border-color: #34d399; color: #fff; }
+    button.ctrl-btn.zip-btn:disabled { background: #334155; border-color: #475569; color: #94a3b8; opacity: 0.6; }
+    button.ctrl-btn.clear-btn { background: #7f1d1d; border-color: #ef4444; color: #fecaca; padding: 7px 8px; }
     #statusBar { width: 100%; display: flex; justify-content: space-between; font-size: 12px; color: var(--accent); font-weight: 600; gap: 6px; }
     .viewfinder { flex: 1; position: relative; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     video { width: 100%; height: 100%; object-fit: cover; }
     video.mirror { transform: scaleX(-1); }
     #countdownOverlay { position: absolute; top: 14px; right: 14px; background: rgba(15, 23, 42, 0.85); border: 1px solid #475569; padding: 8px 12px; border-radius: 14px; font-size: 13px; font-weight: bold; color: #f8fafc; display: none; text-align: right; line-height: 1.4; }
     #remoteBadge { position: absolute; top: 14px; left: 14px; background: rgba(15, 23, 42, 0.88); border: 1px solid #475569; padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: bold; color: #e2e8f0; line-height: 1.4; }
-    #previewBox { position: absolute; bottom: 16px; left: 16px; width: 64px; height: 64px; border-radius: 10px; border: 2px solid #fff; overflow: hidden; display: none; background: #1e293b; }
+    #previewBox { position: absolute; bottom: 16px; left: 16px; width: 64px; height: 64px; border-radius: 10px; border: 2px solid #fff; overflow: hidden; display: none; background: #1e293b; cursor: pointer; }
     #previewBox img { width: 100%; height: 100%; object-fit: cover; }
     footer { padding: 14px 16px; background: var(--card); border-top: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     button { border: none; cursor: pointer; font-weight: bold; }
@@ -55,11 +61,14 @@
 
 <header>
   <div class="controls">
-    <button type="button" id="openScheduleBtn" class="ctrl-btn">⏱️ 多階段排程</button>
-    <button type="button" id="openViewerBtn" class="ctrl-btn">👀 看樣品</button>
+    <button type="button" id="openScheduleBtn" class="ctrl-btn">⏱️ 排程</button>
+    <button type="button" id="openViewerBtn" class="ctrl-btn">👀 監看</button>
+    <button type="button" id="saveModeBtn" class="ctrl-btn mode-auto" title="點擊切換儲存模式">📲 逐張下載</button>
+    <button type="button" id="downloadZipBtn" class="ctrl-btn zip-btn" disabled>📦 ZIP (0)</button>
+    <button type="button" id="clearDbBtn" class="ctrl-btn clear-btn" title="清空已暫存的照片">🗑️</button>
     <select id="resSelect">
       <option value="1920">1080p</option>
-      <option value="3840">4K 畫質</option>
+      <option value="3840">4K</option>
       <option value="1280">720p</option>
     </select>
   </div>
@@ -135,6 +144,9 @@
   const remoteBadge = document.getElementById('remoteBadge');
   const previewBox = document.getElementById('previewBox');
   const lastPhoto = document.getElementById('lastPhoto');
+  const saveModeBtn = document.getElementById('saveModeBtn');
+  const downloadZipBtn = document.getElementById('downloadZipBtn');
+  const clearDbBtn = document.getElementById('clearDbBtn');
 
   // 排程 DOM
   const openScheduleBtn = document.getElementById('openScheduleBtn');
@@ -159,6 +171,153 @@
   let facingMode = 'environment';
   let torchOn = false;
 
+  // --- 自動偵測裝置預設儲存模式（iPad/iOS 預設靜默 ZIP，手機/電腦預設逐張自動下載） ---
+  const isIPadOrIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let autoDownloadEach = !isIPadOrIOS; // 手機為 true（逐張自動下載），iPad 為 false（靜默暫存 ZIP）
+
+  function updateSaveModeUI() {
+    if (autoDownloadEach) {
+      saveModeBtn.textContent = '📲 逐張下載';
+      saveModeBtn.className = 'ctrl-btn mode-auto';
+    } else {
+      saveModeBtn.textContent = '📦 靜默ZIP';
+      saveModeBtn.className = 'ctrl-btn mode-zip';
+    }
+  }
+
+  saveModeBtn.onclick = () => {
+    autoDownloadEach = !autoDownloadEach;
+    updateSaveModeUI();
+    statusText.textContent = autoDownloadEach
+      ? '已切換：每拍一張自動下載（同時備份於暫存區）'
+      : '已切換：iPad 靜默暫存模式（結束後按 📦 ZIP 一次下載）';
+  };
+
+  // --- IndexedDB 靜默暫存資料庫 ---
+  const DB_NAME = 'TimelapsePhotosDB';
+  const STORE_NAME = 'photos';
+  let dbInstance = null;
+
+  function openPhotoDB() {
+    return new Promise((resolve, reject) => {
+      if (dbInstance) return resolve(dbInstance);
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+        }
+      };
+      req.onsuccess = e => {
+        dbInstance = e.target.result;
+        resolve(dbInstance);
+      };
+      req.onerror = e => reject(e.target.error);
+    });
+  }
+
+  async function savePhotoToDB(filename, blob) {
+    const db = await openPhotoDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).add({ filename, blob, createdAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = e => reject(e.target.error);
+    });
+  }
+
+  async function getAllPhotosFromDB() {
+    const db = await openPhotoDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = e => reject(e.target.error);
+    });
+  }
+
+  async function getPhotoCountFromDB() {
+    const db = await openPhotoDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = e => reject(e.target.error);
+    });
+  }
+
+  async function clearAllPhotosInDB() {
+    const db = await openPhotoDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = e => reject(e.target.error);
+    });
+  }
+
+  async function refreshStoredBadge() {
+    try {
+      const count = await getPhotoCountFromDB();
+      downloadZipBtn.textContent = `📦 ZIP (${count})`;
+      downloadZipBtn.disabled = count === 0;
+    } catch (e) {}
+  }
+
+  async function exportAllAsZip() {
+    if (typeof JSZip === 'undefined') {
+      return alert('ZIP 打包模組尚未載入完成，請確認網路連線後再試。');
+    }
+    const items = await getAllPhotosFromDB();
+    if (!items.length) return alert('目前暫存區沒有照片！');
+
+    const prevText = downloadZipBtn.textContent;
+    downloadZipBtn.disabled = true;
+    downloadZipBtn.textContent = '⏳ 打包中';
+    statusText.textContent = `正在打包 ${items.length} 張原圖為 ZIP...`;
+
+    try {
+      const zip = new JSZip();
+      for (const item of items) {
+        zip.file(item.filename, item.blob);
+      }
+      const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      const zipName = `Experiment_Photos_${getTimestampName()}.zip`;
+
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zipBlob);
+      a.download = zipName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      statusText.textContent = `✅ 已匯出 ${zipName}（共 ${items.length} 張）`;
+    } catch (err) {
+      alert('打包失敗：' + err.message);
+    } finally {
+      downloadZipBtn.disabled = false;
+      downloadZipBtn.textContent = prevText;
+      await refreshStoredBadge();
+    }
+  }
+
+  downloadZipBtn.onclick = exportAllAsZip;
+
+  clearDbBtn.onclick = async () => {
+    const count = await getPhotoCountFromDB();
+    if (!count) return alert('暫存區已經是空的。');
+    if (isAutoRunning) return alert('請先停止定時拍照，再清空暫存照片！');
+    if (!confirm(`確定要清空暫存區內的 ${count} 張照片嗎？`)) return;
+    await clearAllPhotosInDB();
+    totalShots = 0;
+    previewBox.style.display = 'none';
+    await refreshStoredBadge();
+    updateTimelinePreview();
+    statusText.textContent = '🗑️ 已清空暫存照片';
+  };
+
+  // --- 多階段預設排程 ---
   const DEFAULT_STAGES = [
     { startMin: 0, endMin: 30, mode: 'interval', stepMin: 5, customList: '5, 10, 15, 20, 25, 30' },
     { startMin: 30, endMin: 120, mode: 'points', stepMin: 15, customList: '45, 60, 90, 120' },
@@ -169,16 +328,34 @@
   let stages = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || JSON.parse(JSON.stringify(DEFAULT_STAGES));
   let scheduleMinutes = [];
 
-  // --- PeerJS 純網頁點對點遠端看板 ---
+  // --- PeerJS 純網頁點對點遠端看板（含斷線自動重連與保活） ---
   const myRoomCode = String(Math.floor(1000 + Math.random() * 9000));
   let hostPeer = null;
   let viewerConnections = [];
   let lastSnapshotPayload = null;
+  let peerReconnectTimer = null;
 
-  function updateRemoteBadge() {
+  function updateRemoteBadge(isOnline = true) {
+    if (!isOnline) {
+      remoteBadge.innerHTML = `📡 監看碼: <span style="color:#fde047;">${myRoomCode}</span> (重連中...)`;
+      return;
+    }
     const activeCount = viewerConnections.filter(c => c.open).length;
     const viewerHint = activeCount > 0 ? ` (${activeCount}台觀看中)` : '';
     remoteBadge.innerHTML = `📡 監看碼: <span style="color:#fde047;font-size:14px;">${myRoomCode}</span>${viewerHint}`;
+  }
+
+  function schedulePeerReconnect() {
+    if (peerReconnectTimer) return;
+    updateRemoteBadge(false);
+    peerReconnectTimer = setTimeout(() => {
+      peerReconnectTimer = null;
+      if (hostPeer && !hostPeer.destroyed) {
+        if (hostPeer.disconnected) hostPeer.reconnect();
+      } else {
+        initHostPeer();
+      }
+    }, 5000);
   }
 
   function initHostPeer() {
@@ -186,23 +363,38 @@
       remoteBadge.textContent = '📡 監看模組離線';
       return;
     }
-    hostPeer = new Peer('lab-cam-' + myRoomCode);
-    hostPeer.on('open', updateRemoteBadge);
+    if (hostPeer && !hostPeer.destroyed) {
+      hostPeer.destroy();
+    }
+    hostPeer = new Peer('lab-cam-' + myRoomCode, { pingInterval: 15000 });
+
+    hostPeer.on('open', () => updateRemoteBadge(true));
+
     hostPeer.on('connection', conn => {
       viewerConnections.push(conn);
       conn.on('open', () => {
-        updateRemoteBadge();
+        updateRemoteBadge(true);
         if (lastSnapshotPayload) conn.send(lastSnapshotPayload);
       });
       conn.on('close', () => {
         viewerConnections = viewerConnections.filter(c => c !== conn);
-        updateRemoteBadge();
+        updateRemoteBadge(true);
       });
     });
-    hostPeer.on('error', () => {
-      remoteBadge.textContent = '📡 監看碼連線異常';
+
+    hostPeer.on('disconnected', () => schedulePeerReconnect());
+
+    hostPeer.on('error', err => {
+      if (err.type === 'unavailable-id') setTimeout(() => initHostPeer(), 6000);
+      else schedulePeerReconnect();
     });
   }
+
+  setInterval(() => {
+    if (hostPeer && hostPeer.disconnected && !hostPeer.destroyed) {
+      hostPeer.reconnect();
+    }
+  }, 30000);
 
   function broadcastToViewers(dataUrl, caption) {
     lastSnapshotPayload = { image: dataUrl, caption, time: new Date().toLocaleTimeString() };
@@ -225,10 +417,10 @@
     viewerStatus.textContent = `正在連線至實驗室相機 (${code})...`;
     clientPeer = new Peer();
     clientPeer.on('open', () => {
-      const conn = clientPeer.connect('lab-cam-' + code);
+      const conn = clientPeer.connect('lab-cam-' + code, { reliable: true });
       conn.on('open', () => {
         viewerStatus.style.color = '#22c55e';
-        viewerStatus.textContent = '✅ 已連線！等待或接收最新樣品畫面中...';
+        viewerStatus.textContent = '✅ 已連線！正在同步最新樣品畫面...';
       });
       conn.on('data', data => {
         if (data && data.image) {
@@ -240,16 +432,16 @@
       });
       conn.on('close', () => {
         viewerStatus.style.color = '#ef4444';
-        viewerStatus.textContent = '⚠️ 與拍照機連線已中斷';
+        viewerStatus.textContent = '⚠️ 連線已中斷，請重新點擊「連線」';
       });
     });
     clientPeer.on('error', () => {
       viewerStatus.style.color = '#ef4444';
-      viewerStatus.textContent = '❌ 找不到該監看碼，請確認拍照機網頁保持開啟';
+      viewerStatus.textContent = '❌ 找不到該監看碼（可能拍照機網路波動重連中，請過 5 秒再試）';
     });
   };
 
-  // --- 多階段排程設定 ---
+  // --- 多階段排程邏輯 ---
   let isAutoRunning = false;
   let timerId = null;
   let startEpochMs = 0;
@@ -427,7 +619,7 @@
     const filename = `IMG${minTag}_${getTimestampName()}.jpg`;
     const tagText = scheduledMin !== null ? `經過 ${formatMinLabel(scheduledMin)}` : `手動拍攝 (${getTimestampName().split('_')[1]})`;
 
-    // 1. 推播給純網頁遠端監看手機（縮圖傳輸以保秒開）
+    // 1. 推播給純網頁遠端監看手機
     const thumbCanvas = document.createElement('canvas');
     const scale = Math.min(1, 960 / width);
     thumbCanvas.width = Math.round(width * scale);
@@ -435,19 +627,28 @@
     thumbCanvas.getContext('2d').drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
     broadcastToViewers(thumbCanvas.toDataURL('image/jpeg', 0.8), tagText);
 
-    // 2. 本機原圖自動下載
-    canvas.toBlob(blob => {
-      const url = URL.createObjectURL(blob);
-      lastPhoto.src = url;
-      previewBox.href = url;
-      previewBox.download = filename;
-      previewBox.style.display = 'block';
-      previewBox.click();
+    // 2. 產生高畫質原圖：同步寫入 IndexedDB 備份，並依模式決定是否立即逐張下載
+    canvas.toBlob(async blob => {
+      try {
+        await savePhotoToDB(filename, blob);
+        const url = URL.createObjectURL(blob);
+        lastPhoto.src = url;
+        previewBox.href = url;
+        previewBox.download = filename;
+        previewBox.style.display = 'block';
 
-      totalShots++;
-      shotCountText.textContent = `已拍: ${totalShots} / ${scheduleMinutes.length} 張`;
-      statusText.textContent = `${isAuto ? '自動' : '手動'}已存 (${tagText})`;
-    }, 'image/jpeg', 0.95);
+        if (autoDownloadEach) {
+          previewBox.click(); // 手機模式：立即自動下載單張照片
+        }
+
+        totalShots++;
+        shotCountText.textContent = `已拍: ${totalShots} / ${scheduleMinutes.length} 張`;
+        statusText.textContent = `${isAuto ? '自動' : '手動'}${autoDownloadEach ? '已下載' : '已暫存'} (${tagText})`;
+        await refreshStoredBadge();
+      } catch (err) {
+        statusText.textContent = '⚠️ 儲存失敗：' + err.message;
+      }
+    }, 'image/jpeg', 0.94);
   }
 
   async function toggleAutoCapture() {
@@ -470,6 +671,7 @@
     isAutoRunning = true;
     totalShots = 0;
     openScheduleBtn.disabled = true;
+    clearDbBtn.disabled = true;
     autoBtn.textContent = '停止多階段定時拍照';
     autoBtn.classList.add('running');
     countdownOverlay.style.display = 'block';
@@ -510,6 +712,7 @@
     clearInterval(timerId);
     timerId = null;
     openScheduleBtn.disabled = false;
+    clearDbBtn.disabled = false;
     autoBtn.textContent = '開始多階段定時拍照';
     autoBtn.classList.remove('running');
     countdownOverlay.style.display = 'none';
@@ -518,7 +721,13 @@
       wakeLock.release();
       wakeLock = null;
     }
-    statusText.textContent = completed ? '🎉 全部多階段排程拍攝完成！' : '定時拍照已停止';
+    if (completed) {
+      statusText.textContent = autoDownloadEach
+        ? '🎉 全部拍完並已自動下載完成！'
+        : '🎉 全部拍完！請點上方「📦 ZIP」一次下載';
+    } else {
+      statusText.textContent = '定時拍照已停止';
+    }
   }
 
   document.addEventListener('visibilitychange', async () => {
@@ -548,6 +757,8 @@
   };
 
   resSelect.onchange = startCamera;
+  updateSaveModeUI();
+  refreshStoredBadge();
   updateTimelinePreview();
   initHostPeer();
   startCamera();
